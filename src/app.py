@@ -312,6 +312,19 @@ _LDIF_BINARY = {
 }
 _LDIF_SIDS = {"objectsid", "sidhistory", "securityidentifier"}
 
+# LDAP attribute names are case-insensitive and some exports write them in lower case.
+# Every name that is looked up by its exact spelling here or in app.js belongs in this list.
+_LDIF_CANONICAL = {name.lower(): name for name in (
+    "cn", "name", "sAMAccountName", "userPrincipalName", "distinguishedName", "objectGUID", "objectSid",
+    "objectClass", "primaryGroupID", "userAccountControl", "adminCount", "description", "givenName", "sn",
+    "displayName", "codePage", "countryCode", "l", "ou", "whenCreated", "whenChanged", "pwdLastSet",
+    "lastLogon", "lastLogonTimestamp", "badPasswordTime", "accountExpires", "creationTime", "member",
+    "memberOf", "groupType", "nTSecurityDescriptor", "auditingPolicy", "uSNCreated", "uSNChanged",
+    "dSCorePropagationData", "instanceType", "isCriticalSystemObject", "systemFlags", "dSASignature",
+    "cACertificate", "certificateRevocationList", "deltaRevocationList", "authorityRevocationList",
+    "retiredReplDSASignatures", "replUpToDateVector", "msDS-KeyCredentialLink",
+)}
+
 
 def _sid_to_str(raw: bytes) -> str | None:
     """Convert a binary SID to S-1-... notation, or None if it is malformed."""
@@ -376,6 +389,7 @@ def parse_ldif(path: str) -> list[dict]:
                 continue
             name, value = line.split(":", 1)
             name = name.split(";", 1)[0]  # drop options such as ;range=0-1499
+            name = _LDIF_CANONICAL.get(name.lower(), name)
             if value.startswith(":"):
                 value = _decode_ldif_b64(name, value[1:].strip())
             value = " ".join(value.split())
