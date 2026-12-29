@@ -1,7 +1,9 @@
 import os
+import base64
 import json
 import sqlite3
 import re
+import struct
 import uuid
 import sys
 import shutil
@@ -299,6 +301,100 @@ def parse_log(path: str) -> list[dict]:
     return objects
 
 
+# ── LDIF parser ───────────────────────────────────────────────────────────────
+
+_LDIF_EXTS = (".ldif", ".ldf")
+
+# Always binary: kept as base64 even when the bytes happen to be valid text.
+_LDIF_BINARY = {
+    "ntsecuritydescriptor", "usercertificate", "cacertificate", "auditingpolicy",
+    "dsasignature", "logonhours", "msds-allowedtoactonbehalfofotheridentity",
+}
+_LDIF_SIDS = {"objectsid", "sidhistory", "securityidentifier"}
+
+
+def _sid_to_str(raw: bytes) -> str | None:
+    """Convert a binary SID to S-1-... notation, or None if it is malformed."""
+    if len(raw) < 8 or len(raw) != 8 + 4 * raw[1]:
+        return None
+    subs = struct.unpack(f"<{raw[1]}I", raw[8:])
+    return "-".join(map(str, ("S", raw[0], int.from_bytes(raw[2:8], "big"), *subs)))
+
+
+def _decode_ldif_b64(name: str, value: str) -> str:
+    """Decode a base64 ("attr:: ...") LDIF value to the form bofhound logs use.
+
+    GUIDs and SIDs become strings and text is decoded; anything else stays base64."""
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except ValueError:
+        return value
+    low = name.lower()
+    if low == "objectguid" and len(raw) == 16:
+        return str(uuid.UUID(bytes_le=raw))
+    if low in _LDIF_SIDS:
+        return _sid_to_str(raw) or value
+    if low not in _LDIF_BINARY:
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            return value
+        if all(c.isprintable() or c in "\r\n\t" for c in text):
+            return text
+    return value
+
+
+def _ldif_records(path: str):
+    """Yield each LDIF record as a list of unfolded lines."""
+    with open(path, "rb") as fh:
+        # ldifde -u writes UTF-16 with a BOM
+        encoding = "utf-16" if fh.read(2) in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
+    record: list[str] = []
+    with open(path, encoding=encoding, errors="replace") as fh:
+        for raw in fh:
+            line = raw.rstrip("\r\n")
+            if not line:
+                if record:
+                    yield record
+                record = []
+            elif line[0] == " " and record:
+                record[-1] += line[1:]
+            else:
+                record.append(line)
+    if record:
+        yield record
+
+
+def parse_ldif(path: str) -> list[dict]:
+    """Parse an LDIF export (ldapsearch, ldifde) into the same shape as parse_log()."""
+    objects: list[dict] = []
+    for record in _ldif_records(path):
+        dn = None
+        attrs: dict[str, list[str]] = {}
+        for line in record:
+            if line.startswith("#") or ":" not in line:
+                continue
+            name, value = line.split(":", 1)
+            name = name.split(";", 1)[0]  # drop options such as ;range=0-1499
+            if value.startswith(":"):
+                value = _decode_ldif_b64(name, value[1:].strip())
+            value = " ".join(value.split())
+            if name.lower() == "dn":
+                dn = value
+            elif value and name.lower() not in ("changetype", "version"):
+                attrs.setdefault(name, []).append(value)
+        if not dn or not attrs:
+            continue  # version header, referral or search-result trailer
+        attrs.setdefault("distinguishedName", [dn])
+        if "objectClass" in attrs:
+            attrs["objectClass"] = [", ".join(attrs["objectClass"])]
+        objects.append({k: v[0] if len(v) == 1 else v for k, v in attrs.items()})
+
+    if not objects:
+        raise ValueError("No LDAP objects found in the LDIF file")
+    return objects
+
+
 def _int_or_none(v):
     try:
         return int(v)
@@ -525,10 +621,11 @@ def api_upload():
     try:
         if is_dat:
             converted_log = convert_adsnapshot(str(dest))
-            log_path = converted_log
+            objects = parse_log(converted_log)
+        elif orig.lower().endswith(_LDIF_EXTS):
+            objects = parse_ldif(str(dest))
         else:
-            log_path = str(dest)
-        objects = parse_log(log_path)
+            objects = parse_log(str(dest))
     except Exception as exc:
         dest.unlink(missing_ok=True)
         return jsonify(error=str(exc)), 500

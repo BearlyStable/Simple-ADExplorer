@@ -8,6 +8,7 @@ Upload a `.log` file collected from a domain environment, then search, filter an
 ## Features
 
 - **Upload & parse** bofhound `.log` files and SysInternals ADExplorer `.dat` snapshot files (drag-and-drop or file picker); snapshots are converted automatically via [ADExplorerSnapshot](https://github.com/c3c/ADExplorerSnapshot)
+- **LDIF import** — `.ldif` / `.ldf` exports (e.g. from `ldapsearch` or `ldifde`) can be uploaded directly; LDIF carries no collection time, so set the snapshot time when uploading
 - **SQLite storage** — logs are persisted between sessions; switch between multiple uploads
 - **Object table** with sortable columns: name / SAM account, object type, account status, description, last logon, password age, last changed
   - Click any column header to sort ascending / descending; active column is highlighted with a ↑ / ↓ indicator
@@ -183,7 +184,7 @@ docker compose -f docker/docker-compose.yml up -d
 ```
 
 > **Note:** The backup contains object data only — not the raw uploaded log files.  
-> After a restore, the object table will be fully populated but the original `.log` / `.dat` files will not be present in `uploads/`. This has no effect on browsing, searching, or exporting.
+> After a restore, the object table will be fully populated but the original `.log` / `.dat` / `.ldif` files will not be present in `uploads/`. This has no effect on browsing, searching, or exporting.
 
 ---
 
@@ -191,7 +192,7 @@ docker compose -f docker/docker-compose.yml up -d
 
 1. Open **http://localhost:5000** in your browser.
 2. Click **Upload Log** in the top-right corner.
-3. Drag and drop (or browse to) a bofhound `.log` file and click **Upload**.  
+3. Drag and drop (or browse to) a bofhound `.log`, ADExplorer `.dat` or `.ldif` file and click **Upload**.  
    Parsing a 90 000-line log typically takes a few seconds.
 4. Use the **sidebar** to filter by object type, date ranges, or keywords.
 5. Click any row in the table to open the **detail panel** with all attributes.
